@@ -63,7 +63,25 @@ TextField("Предмет", text: Binding(
         store.lessons[day] = lessons
     }
 ))
-                        TextField("Каб.", text: $store.lessons[day, default: []][i].room).frame(width: 60).multilineTextAlignment(.center)
+                        TextField("Каб.", text: Binding(
+    get: {
+        let lessons = store.lessons[day] ?? []
+        guard lessons.indices.contains(i) else {
+            return ""
+        }
+        return lessons[i].room
+    },
+    set: { newValue in
+        var lessons = store.lessons[day] ?? []
+        guard lessons.indices.contains(i) else {
+            return
+        }
+        lessons[i].room = newValue
+        store.lessons[day] = lessons
+    }
+))
+.frame(width: 60)
+.multilineTextAlignment(.center)
                     }
                 }
                 .onDelete { store.lessons[day, default: []].remove(atOffsets: $0) }
