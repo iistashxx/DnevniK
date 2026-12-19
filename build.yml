@@ -1,0 +1,16 @@
+name: Build IPA
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - run: |
+          xcodebuild archive -project Diary.xcodeproj -scheme Diary \
+            -destination 'generic/platform=iOS' -archivePath build/Diary.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload && cp -R build/Diary.xcarchive/Products/Applications/Diary.app Payload/
+          zip -qr Diary.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: Diary-ipa, path: Diary.ipa }
