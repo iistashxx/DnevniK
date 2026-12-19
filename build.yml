@@ -1,16 +1,117 @@
-name: Build IPA
-on: [workflow_dispatch, push]
+name: iOS-ipa-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
-  build:
-    runs-on: macos-26
+  build-ios:
+    name: DnevniK iOS Build
+    runs-on: macos-latest
+
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen && xcodegen generate
-      - run: |
-          xcodebuild archive -project Diary.xcodeproj -scheme Diary \
-            -destination 'generic/platform=iOS' -archivePath build/Diary.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-          mkdir Payload && cp -R build/Diary.xcarchive/Products/Applications/Diary.app Payload/
-          zip -qr Diary.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with: { name: Diary-ipa, path: Diary.ipa }
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Find Flutter project
+        run: |
+          PROJECT_DIR=""
+          while IFS= read -r file; do
+            DIR="$(dirname "$file")"
+            if [ -f "$DIR/ios/Runner/Info.plist" ]; then
+              PROJECT_DIR="$DIR"
+              break
+            fi
+          done < <(find "$GITHUB_WORKSPACE" -name pubspec.yaml)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Flutter iOS project not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Install dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter pub get
+
+      - name: Rename application
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName DnevniK" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string DnevniK" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName DnevniK" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleName string DnevniK" ios/Runner/Info.plist
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Replace iOS app icon
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python3 -m pip install Pillow
+
+          python3 <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from PIL import Image
+
+          folder = Path("ios/Runner/Assets.xcassets/AppIcon.appiconset")
+          icon = Path(os.environ["GITHUB_WORKSPACE"]) / "AppIcon.png"
+
+          source = Image.open(icon).convert("RGB")
+          config = json.loads((folder / "Contents.json").read_text())
+
+          for i, item in enumerate(config["images"]):
+              size = float(item["size"].split("x")[0])
+              scale = float(item.get("scale", "1x").rstrip("x"))
+              pixels = round(size * scale)
+              filename = item.get("filename", f"AppIcon-{i}.png")
+
+              source.resize(
+                  (pixels, pixels),
+                  Image.Resampling.LANCZOS
+              ).save(folder / filename)
+
+              item["filename"] = filename
+
+          (folder / "Contents.json").write_text(
+              json.dumps(config, indent=2)
+          )
+          PY
+
+      - name: Update CocoaPods
+        working-directory: ${{ env.PROJECT_DIR }}/ios
+        run: pod repo update
+
+      - name: Build iOS
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter build ios --release --no-codesign
+
+      - name: Create IPA
+        working-directory: ${{ env.PROJECT_DIR }}/build/ios/iphoneos
+        run: |
+          mkdir -p Payload
+          mv Runner.app Payload/
+          zip -qq -r -9 "$GITHUB_WORKSPACE/DnevniK.ipa" Payload
+
+      - name: Upload IPA to artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DnevniK
+          path: DnevniK.ipa
+
+      - name: Upload IPA to release
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: DnevniK.ipa
+          tag: v1.0
+          overwrite: true
+          body: "DnevniK iOS Release"
