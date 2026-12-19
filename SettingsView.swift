@@ -46,7 +46,23 @@ struct SettingsView: View {
                 ForEach((store.lessons[day] ?? []).indices, id: \.self) { i in
                     HStack {
                         Text("\(i + 1)").font(.headline.monospacedDigit()).frame(width: 28)
-                        TextField("Предмет", text: $store.lessons[day, default: []][i].name)
+TextField("Предмет", text: Binding(
+    get: {
+        let lessons = store.lessons[day] ?? []
+        guard lessons.indices.contains(i) else {
+            return ""
+        }
+        return lessons[i].name
+    },
+    set: { newValue in
+        var lessons = store.lessons[day] ?? []
+        guard lessons.indices.contains(i) else {
+            return
+        }
+        lessons[i].name = newValue
+        store.lessons[day] = lessons
+    }
+))
                         TextField("Каб.", text: $store.lessons[day, default: []][i].room).frame(width: 60).multilineTextAlignment(.center)
                     }
                 }
