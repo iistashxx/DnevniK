@@ -1,5 +1,5 @@
 
-name: iOS-ipa-build
+name: Build DnevniK IPA
 
 on:
   workflow_dispatch:
@@ -8,72 +8,88 @@ permissions:
   contents: write
 
 jobs:
-  build-ios:
-    name: 🎉 DnevniK iOS Build
+  build:
     runs-on: macos-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Prepare Swift sources
+        run: |
+          mkdir -p Diary
+          cp ./*.swift Diary/
+
+      - name: Prepare application icon
+        run: |
+          ICON_DIR="Diary/Assets.xcassets/AppIcon.appiconset"
+          mkdir -p "$ICON_DIR"
+
+          sips -z 1024 1024 AppIcon.png \
+            --out "$ICON_DIR/AppIcon.png"
+
+          cat > Diary/Assets.xcassets/Contents.json <<'EOF'
+          {
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          EOF
+
+          cat > "$ICON_DIR/Contents.json" <<'EOF'
+          {
+            "images": [
+              {
+                "filename": "AppIcon.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          EOF
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build application
+        run: |
+          xcodebuild \
+            -project DnevniK.xcodeproj \
+            -scheme DnevniK \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Create IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DnevniK.app Payload/
+          zip -qr DnevniK.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
-          channel: 'stable'
+          name: DnevniK
+          path: DnevniK.ipa
 
-      - run: flutter pub get
-
-      - name: Rename application
-        run: |
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName DnevniK" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string DnevniK" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleName DnevniK" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleName string DnevniK" ios/Runner/Info.plist
-
-      - name: Replace iOS app icon
-        run: |
-          python3 -m pip install Pillow
-          python3 <<'PY'
-          import json
-          from pathlib import Path
-          from PIL import Image
-
-          folder = Path("ios/Runner/Assets.xcassets/AppIcon.appiconset")
-          source = Image.open("AppIcon.png").convert("RGB")
-          config = json.loads((folder / "Contents.json").read_text())
-
-          for i, item in enumerate(config["images"]):
-              size = float(item["size"].split("x")[0])
-              scale = float(item.get("scale", "1x").rstrip("x"))
-              pixels = round(size * scale)
-              filename = item.get("filename", f"AppIcon-{i}.png")
-              source.resize(
-                  (pixels, pixels),
-                  Image.Resampling.LANCZOS
-              ).save(folder / filename)
-              item["filename"] = filename
-
-          (folder / "Contents.json").write_text(
-              json.dumps(config, indent=2)
-          )
-          PY
-
-      - run: pod repo update
-        working-directory: ios
-
-      - run: flutter build ios --release --no-codesign
-
-      - run: mkdir -p Payload
-        working-directory: build/ios/iphoneos
-
-      - run: mv Runner.app/ Payload/
-        working-directory: build/ios/iphoneos
-
-      - name: Zip output
-        run: zip -qq -r -9 DnevniK.ipa Payload
-        working-directory: build/ios/iphoneos
-
-      - name: Upload binaries to release
+      - name: Publish release
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: build/ios/iphoneos/DnevniK.ipa
+          file: DnevniK.ipa
           tag: v1.0
           overwrite: true
           body: "DnevniK iOS Release"
